@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>OBJ to Scratch Renderer</title>
+
+<style>
+body {
+    background: #151515;
+    color: white;
+    font-family: Arial, sans-serif;
+    padding: 30px;
+}
+
+.container {
+    max-width: 800px;
+    margin: auto;
+    background: #222;
+    padding: 25px;
+    border-radius: 12px;
+}
+
+button, input, select {
+    padding: 12px;
+    margin: 8px 4px 8px 0;
+    border: none;
+    border-radius: 6px;
+}
+
+button {
+    background: #3985ff;
+    color: white;
+    cursor: pointer;
+}
+
+select {
+    background: #333;
+    color: white;
+}
+
+textarea {
+    width: 100%;
+    height: 400px;
+    background: #111;
+    color: #00ff90;
+    border: 1px solid #444;
+    padding: 12px;
+    box-sizing: border-box;
+    font-family: monospace;
+}
+
+#status {
+    color: #aaa;
+    margin: 15px 0;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>OBJ to Scratch Renderer</h1>
+
+<p>Exports triangles as nine coordinates per triangle.</p>
+
+<input type="file" id="objFile" accept=".obj">
+
+<br>
+
+<label for="format">Output format:</label>
+
+<select id="format">
+    <option value="normal">Normal coordinate list</option>
+    <option value="compact">Compact encoded string</option>
+</select>
+
+<br>
+
+<button onclick="convertOBJ()">Convert OBJ</button>
+<button onclick="downloadTXT()">Download TXT</button>
+
+<div id="status">Waiting for OBJ file...</div>
+
+<textarea id="output" readonly></textarea>
+
+</div>
+
+<script>
+
+let convertedData = "";
+
+const ALPHABET =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+const SCALE = 100;
+
+function encodeCoordinates(coordinates) {
+
+    let result = "";
+
+    for (const coordinate of coordinates) {
+
+        const value = Math.round(coordinate * SCALE);
+
+        if (value < -32768 || value > 32767) {
+            throw new Error(
+                "Coordinate out of range: " + coordinate +
+                ". Supported range is -327.68 to 327.67."
+            );
+        }
+
+        const unsigned = value & 0xFFFF;
+
+        const a = (unsigned >> 12) & 63;
+        const b = (unsigned >> 6) & 63;
+        const c = unsigned & 63;
+
+        result += ALPHABET[a];
+        result += ALPHABET[b];
+        result += ALPHABET[c];
+
+    }
+
+    return result;
+
+}
+
+function convertOBJ() {
+
+    const file = document.getElementById("objFile").files[0];
+
+    if (!file) {
+        alert("Select an OBJ file first.");
+        return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = function(event) {
+
+        try {
+
+            const vertices = [];
+            const triangles = [];
+
+            const lines = event.target.result.split(/\r?\n/);
+
+            for (const line of lines) {
+
+                const parts = line.trim().split(/\s+/);
+
+                if (parts[0] === "v") {
+
+                    const x = Number(parts[1]);
+                    const y = Number(parts[2]);
+                    const z = Number(parts[3]);
+
+                    if ([x, y, z].every(Number.isFinite)) {
+                        vertices.push([x, y, z]);
+                    }
+
+                }
+
+                if (parts[0] === "f") {
+
+                    const indices = [];
+
+                    for (let i = 1; i < parts.length; i++) {
+
+                        let index = parseInt(
+                            parts[i].split("/")[0],
+                            10
+                        );
+
+                        if (!Number.isInteger(index) || index === 0) {
+                            continue;
+                        }
+
+                        if (index < 0) {
+                            index = vertices.length + index + 1;
+                        }
+
+                        index--;
+
+                        if (index < 0 || index >= vertices.length) {
+                            indices.length = 0;
+                            break;
+                        }
+
+                        indices.push(index);
+
+                    }
+
+                    for (let i = 1; i < indices.length - 1; i++) {
+
+                        if (indices.length < 3) break;
+
+                        triangles.push([
+                            vertices[indices[0]],
+                            vertices[indices[i]],
+                            vertices[indices[i + 1]]
+                        ]);
+
+                    }
+
+                }
+
+            }
+
+            if (vertices.length === 0 || triangles.length === 0) {
+                alert("No valid geometry found.");
+                return;
+            }
+
+            const output = [];
+
+            for (const triangle of triangles) {
+
+                for (const vertex of triangle) {
+
+                    output.push(vertex[0]);
+                    output.push(vertex[1]);
+                    output.push(vertex[2]);
+
+                }
+
+            }
+
+            const format = document.getElementById("format").value;
+
+            if (format === "compact") {
+
+                convertedData = encodeCoordinates(output);
+
+            } else {
+
+                convertedData = output.join("\n");
+
+            }
+
+            document.getElementById("output").value = convertedData;
+
+            document.getElementById("status").innerHTML =
+                "OBJ vertices: " + vertices.length +
+                "<br>Triangles: " + triangles.length +
+                "<br>Exported coordinates: " + output.length +
+                "<br>Values per triangle: 9" +
+                "<br>Output characters: " + convertedData.length +
+                "<br>Format: " +
+                (format === "compact" ? "Compact string" : "Normal list");
+
+        } catch (error) {
+
+            alert(error.message);
+
+        }
+
+    };
+
+    reader.readAsText(file);
+
+}
+
+function downloadTXT() {
+
+    if (!convertedData) {
+        alert("Convert an OBJ file first.");
+        return;
+    }
+
+    const blob = new Blob([convertedData], {
+        type: "text/plain"
+    });
+
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "renderer_dat.txt";
+
+    link.click();
+
+    URL.revokeObjectURL(url);
+
+}
+
+</script>
+
+</body>
+</html>
+```
